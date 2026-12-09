@@ -8,6 +8,7 @@ import { parseSchedule } from '../utils/schedule'
 import { usePagination } from '../composables/usePagination'
 import ListPagination from './ListPagination.vue'
 import { formatDate } from '../utils/formatDate'
+import { platformLabel } from '../utils/platform'
 
 /** 管理配置和执行汇总共用一行，未启动的主页也显示在列表中。 */
 const props = defineProps<{ labels: Record<string, string> }>()
@@ -29,6 +30,11 @@ const isContent = (task: Subscription) => taskMode(task.platform, task.url) === 
 function schedule(task: Subscription) {
  if (isContent(task)) return t('立即执行 · 单次')
  if (!task.schedule) return t('仅手动执行')
+ const base = scheduleBase(task)
+ // 抖音订阅在周期上叠加随机延迟，列表中一并说明实际执行时间不是整点。
+ return task.douyin?.jitter_minutes ? `${base} · ${t('随机延迟 ≤{count} 分钟', { count: task.douyin.jitter_minutes })}` : base
+}
+function scheduleBase(task: Subscription) {
  const value = parseSchedule(task.schedule)
  if (value.mode === 'interval') return t('每 {count} {unit}', { count: value.interval, unit: t(value.unit === 'h' ? '小时' : '分钟') })
  if (value.mode === 'daily') return t('每天 {time}', { time: `${value.hour}:${String(value.minute).padStart(2, '0')}` })
@@ -58,12 +64,14 @@ async function action(id: number, kind: 'cancel' | 'retry') {
   <div class="table-wrap"><table class="task-table management-table"><thead><tr><th>{{ t("任务") }}</th><th>{{ t("平台 / 执行方式") }}</th><th>{{ t("任务状态") }}</th><th>{{ t("下载进度") }}</th><th>{{ t("最近更新") }}</th><th>{{ t("操作") }}</th></tr></thead>
    <tbody><tr v-for="task in items" :key="task.id">
     <td class="task-name"><div class="task-author"><img v-if="task.avatar_url" class="task-avatar" :src="task.avatar_url" alt="" loading="lazy"><div class="task-author-text"><strong>{{ task.display_name }}</strong><a :href="task.url" target="_blank" rel="noreferrer" :title="task.url">{{ task.url }}</a></div></div></td>
-    <td><span class="badge">{{ task.platform === 'youtube' ? 'YouTube' : 'Instagram' }}</span><small class="help">{{ schedule(task) }}</small><small v-if="!isContent(task)" class="help">{{ !group(task.id) ? t("首次启动后启用周期") : task.enabled ? t('下次 {time}', { time: formatDate(task.next_run) }) : t("定时已暂停") }}</small></td>
+    <td><span class="badge">{{ t(platformLabel(task.platform)) }}</span><small class="help">{{ schedule(task) }}</small><small v-if="!isContent(task)" class="help">{{ !group(task.id) ? t("首次启动后启用周期") : task.enabled ? t('下次 {time}', { time: formatDate(task.next_run) }) : t("定时已暂停") }}</small></td>
     <td><span class="badge" :class="group(task.id)?.platform_disabled ? 'failed' : group(task.id)?.sleep_until ? 'sleeping' : group(task.id)?.status">{{ group(task.id)?.platform_disabled ? t('平台已停用') : group(task.id)?.sleep_until ? t('休眠中') : t(store.taskGroupsLoaded ? props.labels[group(task.id)?.status || ''] || t("未开始") : t("加载中")) }}</span><small v-if="group(task.id)?.platform_disabled" class="help">{{ t(group(task.id)?.blocked_reason || '未配置 Cookie') }}</small><small v-else-if="group(task.id)?.sleep_until" class="help">{{ t('恢复 {time}', { time: formatDate(group(task.id)!.sleep_until) }) }}</small><small v-else-if="group(task.id)?.scan_status" class="help">{{ isContent(task) ? t("内容解析") : t("扫描") }} · {{ t(props.labels[group(task.id)!.scan_status]) }}</small></td>
     <td><strong>{{ group(task.id)?.counts.completed || 0 }} / {{ group(task.id)?.total || 0 }}</strong><small class="help">{{ t('待执行 {queued} · 运行 {running} · 失败 {failed}', { queued: group(task.id)?.counts.queued || 0, running: group(task.id)?.counts.running || 0, failed: group(task.id)?.counts.failed || 0 }) }}<template v-if="group(task.id)?.counts.skipped"> · {{ t('已跳过 {count}', { count: group(task.id)!.counts.skipped }) }}</template></small></td>
     <td>{{ formatDate(group(task.id)?.updated_at || task.created_at) }}</td>
     <td><div class="actions">
-     <template v-if="!isContent(task)"><button :disabled="store.busy" :aria-busy="pending(task.id, 'full')" @click="scan(task.id, 'full')">{{ t("全量初始化") }}</button><button :disabled="store.busy" :aria-busy="pending(task.id, 'scan')" @click="scan(task.id, 'scan')">{{ t("增量扫描") }}</button><button :disabled="store.busy" :aria-busy="pending(task.id, 'catchup')" @click="scan(task.id, 'catchup')">{{ t("补全下载") }}</button></template>
+     <!-- 抖音订阅只关注最新发布：检查更新即增量扫描，不提供重下整页的全量初始化。 -->
+     <template v-if="!isContent(task) && task.platform === 'douyin'"><button :disabled="store.busy" :aria-busy="pending(task.id, 'scan')" @click="scan(task.id, 'scan')">{{ t("检查更新") }}</button><button :disabled="store.busy" :aria-busy="pending(task.id, 'catchup')" @click="scan(task.id, 'catchup')">{{ t("补全下载") }}</button></template>
+     <template v-else-if="!isContent(task)"><button :disabled="store.busy" :aria-busy="pending(task.id, 'full')" @click="scan(task.id, 'full')">{{ t("全量初始化") }}</button><button :disabled="store.busy" :aria-busy="pending(task.id, 'scan')" @click="scan(task.id, 'scan')">{{ t("增量扫描") }}</button><button :disabled="store.busy" :aria-busy="pending(task.id, 'catchup')" @click="scan(task.id, 'catchup')">{{ t("补全下载") }}</button></template>
      <button @click="emit('log', task.id)">{{ t("日志") }}</button>
      <button @click="detailTask = task">{{ t('任务详情') }}</button>
      <button v-if="['running', 'queued'].includes(group(task.id)?.status || '')" :disabled="store.busy" :aria-busy="pending(task.id, 'cancel')" @click="action(task.id, 'cancel')">{{ t("取消") }}</button>

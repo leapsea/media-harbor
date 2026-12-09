@@ -37,6 +37,26 @@ func (o YouTubeOptions) ValidateComments() error {
 	return nil
 }
 
+// DouyinOptions 是抖音订阅的检查选项；周期沿用 Schedule，随机延迟叠加在每次计算出的下次执行时间上。
+// InitialCount 只在首次检查建立基线时生效：0 表示仅记录现有作品，此后只下载新发布。
+// AlbumMusic 控制图集是否另存背景音乐；视频本身已包含音轨，不单独下载。
+type DouyinOptions struct {
+	JitterMinutes int  `json:"jitter_minutes"`
+	InitialCount  int  `json:"initial_count"`
+	AlbumMusic    bool `json:"album_music"`
+}
+
+// Validate 限制随机延迟与首次下载数量在界面提供的范围内。
+func (o DouyinOptions) Validate() error {
+	if o.JitterMinutes < 0 || o.JitterMinutes > 24*60 {
+		return errors.New("随机延迟应在 0 到 1440 分钟之间")
+	}
+	if o.InitialCount < 0 || o.InitialCount > 50 {
+		return errors.New("首次下载数量应在 0 到 50 之间")
+	}
+	return nil
+}
+
 // Subscription 的 DisplayName 固定，CurrentName 在扫描时更新。
 type Subscription struct {
 	// RequestLanguage 由执行时的系统设置提供，不作为任务配置保存或暴露给 API。
@@ -53,6 +73,7 @@ type Subscription struct {
 	Template        string          `json:"template"`
 	Archive         bool            `json:"archive"`
 	YouTube         *YouTubeOptions `json:"youtube"`
+	Douyin          *DouyinOptions  `json:"douyin,omitempty"`
 	LastScan        time.Time       `json:"last_scan"`
 	LastSuccess     time.Time       `json:"last_success"`
 	NextRun         time.Time       `json:"next_run"`
@@ -196,6 +217,7 @@ type PipelineSettings struct {
 	QueueCapacity                  int              `json:"queue_capacity"`
 	Instagram                      ProducerSettings `json:"instagram"`
 	YouTube                        ProducerSettings `json:"youtube"`
+	Douyin                         ProducerSettings `json:"douyin"`
 	InstagramSourceCacheTTLMinutes int              `json:"instagram_source_cache_ttl_minutes"`
 	InstagramSourceCacheCapacity   int              `json:"instagram_source_cache_capacity"`
 }
@@ -204,6 +226,7 @@ type PipelineSettings struct {
 type Settings struct {
 	YouTubeConcurrent   int                   `json:"youtube_concurrent"`
 	InstagramConcurrent int                   `json:"instagram_concurrent"`
+	DouyinConcurrent    int                   `json:"douyin_concurrent"`
 	Template            string                `json:"template"`
 	AutoArchive         bool                  `json:"auto_archive"`
 	UseUploadDate       bool                  `json:"use_upload_date"`
@@ -227,6 +250,46 @@ func (s Settings) YouTubeOptionsFor(sub Subscription) YouTubeOptions {
 		o.CommentTimeoutSeconds = s.YouTube.CommentTimeoutSeconds
 	}
 	return o
+}
+
+// ConcurrentFor 返回平台下载并发上限；新增平台在此收口，避免各调用点分别判断。
+func (s Settings) ConcurrentFor(platform string) int {
+	switch platform {
+	case "instagram":
+		return s.InstagramConcurrent
+	case "douyin":
+		return s.DouyinConcurrent
+	default:
+		return s.YouTubeConcurrent
+	}
+}
+
+// ProducerFor 返回平台解析请求预算。
+func (s PipelineSettings) ProducerFor(platform string) ProducerSettings {
+	switch platform {
+	case "instagram":
+		return s.Instagram
+	case "douyin":
+		return s.Douyin
+	default:
+		return s.YouTube
+	}
+}
+
+// Platforms 是系统支持的全部平台，调度、凭证与休眠按此列表逐一处理。
+var Platforms = []string{"instagram", "youtube", "douyin"}
+
+// CanonicalLink 是创建任务时规范化后的地址；Mode 为 content（单集）或 profile（订阅）。
+type CanonicalLink struct {
+	URL      string
+	Mode     string
+	StableID string
+	Name     string
+}
+
+// LinkCanonicalizer 由支持分享文案与短链接的平台实现，创建任务前把用户输入转换为规范地址。
+type LinkCanonicalizer interface {
+	DouyinCanonical(ctx context.Context, raw, mode string) (CanonicalLink, error)
 }
 
 // ConfigurableEngine 在保存设置后更新共享调度器，不重启任务或复制 Cookie。

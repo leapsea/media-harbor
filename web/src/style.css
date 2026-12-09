@@ -148,9 +148,12 @@ textarea{resize:vertical;margin-bottom:8px;line-height:1.5}
 .log-modal .log-content{flex:1 1 auto;min-height:0;overflow:auto;margin:12px 0 0;overscroll-behavior:contain;resize:none;height:55vh;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
 .youtube-symbol{color:#cf6344}
 .instagram-symbol{color:#9b6492;font-size:18px}
+.douyin-symbol{color:#2b2f36;font-weight:700}
 .chosen .platform-check{visibility:visible}
 .platform-picker{border:0;margin:0;padding:0;min-width:0}
-.platform-choices{display:flex;gap:6px;max-width:280px}
+.platform-choices{display:flex;flex-wrap:wrap;gap:6px;max-width:380px}
+/* 历史资产：两个平台时 max-width:280px；三平台在竖屏允许换行，不横向溢出。 */
+.platform-choices label{min-width:96px}
 .platform-choices label{position:relative;flex:1;flex-direction:row;align-items:center;gap:6px;border:1px solid #d6dfd8;border-radius:6px;min-height:32px;padding:5px 8px;cursor:pointer;color:var(--ink)}
 .platform-choices label:hover{background:#f0f4ef}
 .platform-choices label:active{background:#e3e9e2}

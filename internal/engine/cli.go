@@ -26,6 +26,7 @@ type CLI struct {
 	instagram  *instagramSourceCache
 	requests   *instagramRequests
 	pipelines  map[string]*platformPipeline
+	douyin     *douyinEngine
 }
 
 // NewCLI 将媒体快照限定在当前引擎实例，不跨账号或写入持久数据库。
@@ -33,10 +34,14 @@ func NewCLI(dataDir string, policy domain.PaidVideoPolicy) CLI {
 	requests := newInstagramRequests()
 	youtube := newInstagramRequests()
 	youtube.platform = "YouTube"
+	douyinRequests := newInstagramRequests()
+	douyinRequests.platform = "Douyin"
 	c := CLI{DataDir: dataDir, PaidPolicy: policy, instagram: newInstagramSourceCache(), requests: requests,
-		pipelines: map[string]*platformPipeline{"instagram": newPlatformPipeline(requests, 10), "youtube": newPlatformPipeline(youtube, 2)}}
+		pipelines: map[string]*platformPipeline{"instagram": newPlatformPipeline(requests, 10), "youtube": newPlatformPipeline(youtube, 2), "douyin": newPlatformPipeline(douyinRequests, 2)}}
 	c.cookies = credentials.New(dataDir)
-	requests.cookies, youtube.cookies = c.cookies, c.cookies
+	requests.cookies, youtube.cookies, douyinRequests.cookies = c.cookies, c.cookies, c.cookies
+	// 抖音完全由 Go 实现请求与下载，不经过 Python 引擎进程。
+	c.douyin = newDouyinEngine(&c, douyinRequests)
 	c.Configure(config.Defaults())
 	return c
 }
@@ -142,12 +147,20 @@ func (c CLI) common(s domain.Subscription) []string {
 func (c CLI) SupportsPostTasks() bool { return true }
 
 func (c CLI) Scan(ctx context.Context, s domain.Subscription, itemLimit int, log func(string), emit func(domain.ScanResult) error) (domain.ScanResult, error) {
+	// 抖音补全只检查作者最新一页中此前已入队的作品，由服务层补齐缺失文件；基线作品不会被下载。
+	if s.Platform == "douyin" && c.douyin != nil {
+		return c.scanDouyin(ctx, s, itemLimit, false, log, emit)
+	}
 	return c.scan(ctx, s, itemLimit, nil, log, emit)
 }
 
 // ScanIncremental 把 YouTube 本地索引交给引擎，在列表项匹配时停止后续分页。
 // 临时 archive 只作为本次扫描的只读快照，不代替数据库或记录新下载。
 func (c CLI) ScanIncremental(ctx context.Context, s domain.Subscription, itemLimit int, known []string, log func(string), emit func(domain.ScanResult) error) (domain.ScanResult, error) {
+	// 抖音增量以 dy_watch_items 判断新发布，首次检查建立基线。
+	if s.Platform == "douyin" && c.douyin != nil {
+		return c.scanDouyin(ctx, s, itemLimit, true, log, emit)
+	}
 	if s.Platform != "youtube" {
 		return c.Scan(ctx, s, itemLimit, log, emit)
 	}
@@ -445,6 +458,9 @@ func (c CLI) Download(ctx context.Context, s domain.Subscription, item domain.Co
 		return e
 	}
 	inventory := Inventory(item, dir)
+	if s.Platform == "douyin" && c.douyin != nil {
+		return c.downloadDouyin(ctx, s, item, dir, log)
+	}
 	if s.Platform == "instagram" {
 		return c.downloadInstagram(ctx, s, item, dir, inventory, log)
 	}

@@ -33,5 +33,11 @@ func TaskMode(platform, address string) string {
 			return "content"
 		}
 	}
+	// 抖音以规范化后的作品或作者地址保存，作品地址（含 modal_id）为单集。
+	if platform == "douyin" {
+		if len(parts) > 1 && (parts[0] == "video" || parts[0] == "note" || parts[0] == "slides") || u.Query().Get("modal_id") != "" {
+			return "content"
+		}
+	}
 	return "profile"
 }

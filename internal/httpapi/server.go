@@ -310,7 +310,7 @@ func (api *API) engines(w http.ResponseWriter, r *http.Request) {
 // 平台名对应固定 Cookie 文件，扫描和下载在已配置时自动使用。
 func (api *API) cookiePath(r *http.Request) (string, error) {
 	p := r.PathValue("platform")
-	if p != "youtube" && p != "instagram" {
+	if p != "youtube" && p != "instagram" && p != "douyin" {
 		return "", fmt.Errorf("平台无效")
 	}
 	return filepath.Join(api.app.Config.DataDir, "cookies", p+".txt"), nil
@@ -345,7 +345,8 @@ func (api *API) cookieContent(w http.ResponseWriter, r *http.Request) {
 			e = nil
 		}
 	}
-	reply(w, map[string]string{"content": string(raw)}, e)
+	// 抖音签名使用 UA，编辑时与 Cookie 一起回显；其他平台为空。
+	reply(w, map[string]string{"content": string(raw), "user_agent": api.app.Credentials.UserAgent(r.PathValue("platform"))}, e)
 }
 
 // saveCookie 将浏览器请求头转为引擎标准格式，Netscape 文本保持原样，响应仅包含配置状态。
@@ -353,12 +354,17 @@ func (api *API) saveCookie(w http.ResponseWriter, r *http.Request) {
 	_, e := api.cookiePath(r)
 	if e == nil {
 		var input struct {
-			Content string `json:"content"`
+			Content   string  `json:"content"`
+			UserAgent *string `json:"user_agent"`
 		}
 		e = json.NewDecoder(r.Body).Decode(&input)
 		if e == nil {
 			var normalized string
 			normalized, e = engine.NormalizeCookies(r.PathValue("platform"), input.Content)
+			// UA 只在请求携带时更新，旧客户端保存 Cookie 不会清空已配置的 UA。
+			if e == nil && input.UserAgent != nil {
+				e = api.app.Credentials.SaveUserAgent(r.PathValue("platform"), *input.UserAgent)
+			}
 			if e == nil {
 				e = api.app.Credentials.Save(r.PathValue("platform"), normalized)
 				// 历史资产：直接写入Cookie文件，不记录版本或解除停用。

@@ -13,10 +13,13 @@ export interface YouTubeOptions {
 /**
  * 首次确定的目录名称保留，当前名称由平台扫描更新。
  */
+/** 抖音订阅检查选项；随机延迟叠加在周期之上，首次数量只在建立基线时生效。 */
+export interface DouyinOptions { jitter_minutes: number; initial_count: number; album_music: boolean }
+
 export interface Subscription {
  id: number; platform: string; url: string; stable_id: string; mode: string
  display_name: string; current_name: string; enabled: boolean; schedule: string
- template: string; archive: boolean; youtube: YouTubeOptions | null
+ template: string; archive: boolean; youtube: YouTubeOptions | null; douyin?: DouyinOptions | null
  last_scan: string; last_success: string; next_run: string; created_at: string
  avatar_url?: string
 }
@@ -38,18 +41,20 @@ export interface Directory {
 }
 /** 展示参数单独建模，与下载行为分离。 */
 export interface UISettings { language: string; recent_downloads: number; history_page_size: number; task_page_size: number; task_log_lines: number }
+/** 系统支持的平台；设置、Cookie 与调度按此列表逐一展示。 */
+export type Platform = 'instagram' | 'youtube' | 'douyin'
 /** 每日休眠按配置时区解释，支持跨午夜。 */
 export interface SleepSettings { enabled: boolean; start: string; end: string; timezone: string }
 export interface Settings {
  /** 每个平台拥有独立休眠窗口，互不继承或影响。 */
- sleep: Record<'instagram' | 'youtube', SleepSettings>
+ sleep: Record<Platform, SleepSettings>
 	/** 解析请求预算与下载线程数独立，两个平台分别计时。 */
 	pipeline: {
 	 queue_capacity: number
-	 instagram: ProducerSettings; youtube: ProducerSettings
+	 instagram: ProducerSettings; youtube: ProducerSettings; douyin: ProducerSettings
 	 instagram_source_cache_ttl_minutes: number; instagram_source_cache_capacity: number
 	}
- youtube_concurrent: number; instagram_concurrent: number
+ youtube_concurrent: number; instagram_concurrent: number; douyin_concurrent: number
  template: string; auto_archive: boolean; use_upload_date: boolean; youtube: YouTubeOptions; ui: UISettings; debug: { test_item_limit: number }
 }
 

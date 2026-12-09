@@ -3,11 +3,12 @@ import { computed } from 'vue'
 import ToggleSwitch from 'primevue/toggleswitch'
 import HourMinutePicker from './HourMinutePicker.vue'
 import { t } from '../i18n'
-import type { Settings } from '../types'
+import type { Platform, Settings } from '../types'
 import { withSleepEnabled } from '../utils/sleep'
+import { platformLabel } from '../utils/platform'
 
 /** 平台卡片编辑同一份表单，窗口、请求预算与下载线程均按平台定位。 */
-const props = defineProps<{ platform: 'instagram' | 'youtube'; disabled: boolean }>()
+const props = defineProps<{ platform: Platform; disabled: boolean }>()
 const settings = defineModel<Settings>({ required: true })
 const sleep = computed(() => settings.value.sleep[props.platform])
 const producer = computed(() => settings.value.pipeline[props.platform])
@@ -16,18 +17,20 @@ function setSleepEnabled(enabled: boolean) {
  settings.value.sleep[props.platform] = withSleepEnabled(sleep.value, enabled)
 }
 /** 并发字段保留原保存结构，重排界面不会改变消费者计数语义。 */
+const concurrencyKey = computed(() => (`${props.platform}_concurrent`) as 'instagram_concurrent' | 'youtube_concurrent' | 'douyin_concurrent')
 const concurrency = computed({
- get: () => settings.value[props.platform === 'instagram' ? 'instagram_concurrent' : 'youtube_concurrent'],
- set: value => { settings.value[props.platform === 'instagram' ? 'instagram_concurrent' : 'youtube_concurrent'] = value },
+ get: () => settings.value[concurrencyKey.value],
+ set: value => { settings.value[concurrencyKey.value] = value },
 })
+/* 历史资产：并发字段按 platform === 'instagram' 在两个平台之间二选一。 */
 /** 可选择常用时区，也保留配置中已有的时区，避免保存时改变窗口含义。 */
 const timezones = ['Asia/Singapore', 'Asia/Shanghai', 'Asia/Tokyo', 'Asia/Kolkata', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'UTC']
 const id = (field: string) => `${props.platform}-${field}`
 </script>
 
 <template>
- <section class="platform-scheduling" :aria-label="platform === 'instagram' ? 'Instagram' : 'YouTube'">
-  <h3>{{ platform === 'instagram' ? 'Instagram' : 'YouTube' }}</h3>
+ <section class="platform-scheduling" :aria-label="t(platformLabel(platform))">
+  <h3>{{ t(platformLabel(platform)) }}</h3>
   <!-- 常用的下载并发与休眠保持可见；请求预算和缓存放入高级区域。 -->
   <div class="form-row"><label :for="id('concurrency')">{{ t('下载并发') }}</label><input :id="id('concurrency')" v-model.number="concurrency" type="number" min="1" step="1" required :disabled="disabled"></div>
   <div class="platform-rest">

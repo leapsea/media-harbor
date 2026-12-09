@@ -34,7 +34,7 @@ func TestCurrentSchemaInitializesDirectly(t *testing.T) {
 	}
 	rows.Close()
 	sort.Strings(names)
-	want := []string{"app_settings", "content_items", "download_history_cleared", "download_items", "engine_versions", "platform_runs", "post_tasks", "subscriptions", "tasks", "youtube_paid_blocks"}
+	want := []string{"app_settings", "content_items", "download_history_cleared", "download_items", "dy_authors", "dy_awemes", "dy_media", "dy_watch", "dy_watch_items", "engine_versions", "platform_runs", "post_tasks", "subscriptions", "tasks", "youtube_paid_blocks"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("tables=%v", names)
 	}

@@ -168,7 +168,22 @@ func Defaults() domain.Settings {
 	settings.Pipeline.Instagram.CooldownSeconds = InstagramCooldown().Seconds()
 	settings.Sleep.Instagram.Timezone = env("TZ", settings.Sleep.Instagram.Timezone)
 	settings.Sleep.YouTube.Timezone = env("TZ", settings.Sleep.YouTube.Timezone)
+	settings.Sleep.Douyin.Timezone = env("TZ", settings.Sleep.Douyin.Timezone)
 	return settings
+}
+
+// PlatformDefaults 为新增平台补全已保存设置中缺失的字段，不覆盖用户已有的任何取值。
+// 旧版本保存的设置没有抖音字段，零值会让并发与请求窗口校验失败。
+func PlatformDefaults(s domain.Settings) domain.Settings {
+	defaults := Defaults()
+	if s.DouyinConcurrent < 1 {
+		s.DouyinConcurrent = defaults.DouyinConcurrent
+	}
+	if s.Pipeline.Douyin.WindowSeconds < 1 || s.Pipeline.Douyin.MaxRequests < 1 {
+		s.Pipeline.Douyin = defaults.Pipeline.Douyin
+	}
+	// 休眠窗口不补写：缺省即关闭，与其他平台“关闭休眠不校验、不改写历史窗口”的语义一致。
+	return s
 }
 
 // env 和 number 仅承担配置读取，不建立额外配置框架。

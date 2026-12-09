@@ -41,6 +41,35 @@ func (a *App) CreateSubscription(ctx context.Context, s *domain.Subscription) er
 	if err != nil {
 		return err
 	}
+	// 抖音支持粘贴分享文案与短链接：先按用户选择的单集或订阅转换为规范地址，再沿用通用保存流程。
+	if s.Platform == "douyin" {
+		canonicalizer, ok := a.Engine.(domain.LinkCanonicalizer)
+		if !ok {
+			return fmt.Errorf("当前引擎不支持抖音链接解析")
+		}
+		mode := s.Mode
+		if mode != "content" {
+			mode = "profile"
+		}
+		link, err := canonicalizer.DouyinCanonical(ctx, s.URL, mode)
+		if err != nil {
+			return err
+		}
+		s.URL, s.Mode = link.URL, link.Mode
+		if s.DisplayName == "" || s.DisplayName == "douyin" || strings.Contains(s.DisplayName, "/") {
+			s.DisplayName = link.Name
+		}
+		if s.Mode == "content" {
+			s.Douyin = nil
+		} else if s.Douyin == nil {
+			s.Douyin = &domain.DouyinOptions{JitterMinutes: 10, AlbumMusic: true}
+		}
+		// 订阅以 sec_uid 作为唯一身份，同一作者不会被重复订阅；单集以作品地址为身份。
+		if s.Mode == "profile" {
+			s.StableID, s.CurrentName = link.StableID, link.Name
+		}
+		return a.SaveSubscription(s)
+	}
 	if err := a.Credentials.Check(s.Platform); err != nil {
 		s.StableID, s.CurrentName = "", ""
 		if err := a.SaveSubscription(s); err != nil {

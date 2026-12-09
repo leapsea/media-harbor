@@ -19,6 +19,7 @@ type SleepSettings struct {
 type PlatformSleepSettings struct {
 	Instagram SleepSettings `json:"instagram"`
 	YouTube   SleepSettings `json:"youtube"`
+	Douyin    SleepSettings `json:"douyin"`
 }
 
 // For 只返回指定平台的窗口，未知平台不影响已有平台。
@@ -28,6 +29,8 @@ func (s PlatformSleepSettings) For(platform string) SleepSettings {
 		return s.Instagram
 	case "youtube":
 		return s.YouTube
+	case "douyin":
+		return s.Douyin
 	default:
 		return SleepSettings{}
 	}
@@ -40,7 +43,7 @@ func (s PlatformSleepSettings) Until(platform string, now time.Time) time.Time {
 
 // Validate 逐个平台检查已启用窗口，关闭的休眠数据不影响其他系统设置保存。
 func (s PlatformSleepSettings) Validate() error {
-	for _, platform := range []string{"instagram", "youtube"} {
+	for _, platform := range Platforms {
 		window := s.For(platform)
 		if err := window.Validate(); err != nil {
 			return fmt.Errorf("%s 休眠设置：%w", platform, err)

@@ -44,7 +44,10 @@ func run() error {
 	defer db.Close()
 	// 先激活数据目录中的引擎覆盖，之后启动的所有下载进程都继承。
 	engines := engine.NewUpdater(c.DataDir)
-	app := service.New(c, db, engine.NewCLI(c.DataDir, db))
+	cli := engine.NewCLI(c.DataDir, db)
+	// 抖音作者、作品、媒体地址与订阅状态写入 dy_ 前缀表，引擎只依赖仓储接口。
+	cli.SetDouyinStore(db)
+	app := service.New(c, db, cli)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan struct{})

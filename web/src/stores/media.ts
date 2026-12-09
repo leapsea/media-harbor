@@ -40,8 +40,8 @@ export const useMediaStore = defineStore('media', () => {
  const directories = ref<Directory[]>([])
  const settings = ref<Settings | null>(null)
  /** Cookie状态共用页面刷新和请求去重，不在设置组件另建轮询。 */
- const cookieStatuses = ref<Record<string,CookieStatus>>({youtube:{configured:false,usable:false,platform_enabled:true,state:'missing',revision:0},instagram:{configured:false,usable:false,platform_enabled:false,state:'missing',revision:0}})
- const cookieReady = ref<Record<string,boolean>>({youtube:false,instagram:false})
+ const cookieStatuses = ref<Record<string,CookieStatus>>({youtube:{configured:false,usable:false,platform_enabled:true,state:'missing',revision:0},instagram:{configured:false,usable:false,platform_enabled:false,state:'missing',revision:0},douyin:{configured:false,usable:false,platform_enabled:true,state:'missing',revision:0}})
+ const cookieReady = ref<Record<string,boolean>>({youtube:false,instagram:false,douyin:false})
  function loadCookieStatus(platform:string) {
   return requests.run(`cookie:${platform}`,async()=>{cookieStatuses.value[platform]=await api<CookieStatus>(`/cookies/${platform}`);cookieReady.value[platform]=true})
  }
@@ -112,7 +112,7 @@ async function loadPage(page: PageId) {
   if (!settings.value) loads.push(loadSettings())
   if (!directories.value.length) loads.push(loadDirectories())
  } else {
-  loads = [loadSettings(), loadDirectories(),loadCookieStatus('youtube'),loadCookieStatus('instagram')]
+  loads = [loadSettings(), loadDirectories(),loadCookieStatus('youtube'),loadCookieStatus('instagram'),loadCookieStatus('douyin')]
  }
  // 等待仅用于本页加载状态和错误收口，不控制组件挂载或其他页面的请求。
  const results = await Promise.allSettled(loads)

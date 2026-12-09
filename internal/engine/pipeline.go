@@ -102,10 +102,8 @@ func (c CLI) pipeline(platform string) *platformPipeline {
 func (c CLI) Configure(s domain.Settings) {
 	// 参数共享，各平台保存自己的时钟和消费者数。
 	for platform, p := range c.pipelines {
-		options, limit := s.Pipeline.YouTube, s.YouTubeConcurrent
-		if platform == "instagram" {
-			options, limit = s.Pipeline.Instagram, s.InstagramConcurrent
-		}
+		options, limit := s.Pipeline.ProducerFor(platform), s.ConcurrentFor(platform)
+		// 历史逻辑：非 Instagram 平台一律使用 YouTube 的请求预算与并发。
 		p.mu.Lock()
 		// 缩小并发时等待现有下载自行结束。
 		p.limit = max(1, limit)

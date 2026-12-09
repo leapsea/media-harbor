@@ -141,6 +141,9 @@ func mediaItemLog(platform string, item domain.Content, details string) string {
 	if platform == "instagram" {
 		label = "帖子资源"
 	}
+	if platform == "douyin" {
+		label = "抖音作品"
+	}
 	message := fmt.Sprintf("[%s] %s · %s", label, item.RemoteID, details)
 	if item.Asset > 0 {
 		message += fmt.Sprintf(" · 资源序号 %d", item.Asset)

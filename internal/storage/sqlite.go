@@ -176,6 +176,8 @@ func (s *Store) Settings() (domain.Settings, error) {
 	settings, err := one[domain.Settings](s.db, "SELECT payload FROM app_settings WHERE id=?", 1)
 	// 仅为新增评论字段提供缺省值，不覆盖已有并发、休眠或下载偏好。
 	settings.YouTube = config.CommentDefaults(settings.YouTube)
+	// 旧设置缺少抖音字段时补默认值，已保存的其他平台配置保持原样。
+	settings = config.PlatformDefaults(settings)
 	// 历史资产：所有字段原样读取，新增评论字段的零值会成为无限抓取。
 	return settings, err
 }
@@ -233,7 +235,9 @@ func (s *Store) DeleteSubscription(id int64) error {
 		return e
 	}
 	defer tx.Rollback()
-	for _, q := range []string{"DELETE FROM download_history_cleared WHERE content_id IN (SELECT id FROM content_items WHERE subscription_id=?)", "DELETE FROM download_items WHERE post_id IN (SELECT id FROM post_tasks WHERE subscription_id=?)", "DELETE FROM post_tasks WHERE subscription_id=?", "DELETE FROM tasks WHERE subscription_id=?", "DELETE FROM content_items WHERE subscription_id=?", "DELETE FROM subscriptions WHERE id=?"} {
+	// 抖音订阅状态与已见作品按订阅清理；作者、作品与媒体缓存可被其他订阅复用，保留。
+	for _, q := range []string{"DELETE FROM download_history_cleared WHERE content_id IN (SELECT id FROM content_items WHERE subscription_id=?)", "DELETE FROM download_items WHERE post_id IN (SELECT id FROM post_tasks WHERE subscription_id=?)", "DELETE FROM post_tasks WHERE subscription_id=?", "DELETE FROM tasks WHERE subscription_id=?", "DELETE FROM content_items WHERE subscription_id=?", "DELETE FROM dy_watch_items WHERE subscription_id=?", "DELETE FROM dy_watch WHERE subscription_id=?", "DELETE FROM subscriptions WHERE id=?"} {
+		// 历史资产：清理列表不含 dy_watch_items 与 dy_watch。
 		if _, e = tx.Exec(q, id); e != nil {
 			return e
 		}

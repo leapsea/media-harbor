@@ -321,10 +321,7 @@ func (a *App) waitScanQueue(ctx context.Context, sid int64, item domain.Content,
 			return fmt.Errorf("扫描无法继续：下载队列已满且下载目录不可写，消费者无法执行；请恢复目录后重试")
 		}
 		if !waiting || time.Since(lastReport) >= config.ScanLogInterval {
-			limit := settings.YouTubeConcurrent
-			if platforms[sid] == "instagram" {
-				limit = settings.InstagramConcurrent
-			}
+			limit := settings.ConcurrentFor(platforms[sid])
 			if len(active) == 0 {
 				active = append(active, "无")
 			}

@@ -292,7 +292,7 @@ func translatedCaption(language string, raw json.RawMessage) bool {
 // 普通全量与增量扫描仍只入队新内容，不触发已有内容的元数据更新。
 func NeedsSupplement(platform string, item domain.Content, options domain.YouTubeOptions) bool {
 	inventory := Inventory(item, "")
-	if platform == "instagram" {
+	if platform == "instagram" || platform == "douyin" {
 		return inventory.Video() == "" && !inventory.Thumbnail()
 	}
 	if options.Metadata || options.Comments {

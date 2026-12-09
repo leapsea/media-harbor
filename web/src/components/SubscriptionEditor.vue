@@ -5,7 +5,7 @@ import { api, useMediaStore } from '../stores/media'
 import type { Subscription, Settings } from '../types'
 import YouTubeOptions from './YouTubeOptions.vue'
 import SchedulePicker from './SchedulePicker.vue'
-import { taskMode } from '../utils/taskMode'
+import { extractShareUrl, isDouyinAuthor, taskMode } from '../utils/taskMode'
 import { directoryNameFromUrl } from '../utils/directoryName'
 import { useDryRun } from '../composables/useDryRun'
 import DryRunLog from './DryRunLog.vue'
@@ -23,6 +23,13 @@ const form = ref<Subscription>(props.subscription ? structuredClone(toRaw(props.
  archive: props.archiveAvailable && props.settings.auto_archive, youtube: null,
  last_scan: '', last_success: '', next_run: '', created_at: '',
 })
+/** 抖音订阅选项默认 10 分钟随机延迟、首次仅记录现有作品；单集不使用这些选项。 */
+const douyinDefaults = () => ({ jitter_minutes: 10, initial_count: 0, album_music: true })
+const douyinOptions = ref(structuredClone(toRaw(form.value.douyin || douyinDefaults())))
+/** 抖音粘贴地址后由用户选择下载单集或订阅作者更新；作者主页只能订阅。 */
+const douyinChoice = ref<'content' | 'profile'>(form.value.id ? (taskMode('douyin', form.value.url) === 'content' ? 'content' : 'profile') : 'content')
+const douyinAuthor = computed(() => form.value.platform === 'douyin' && isDouyinAuthor(form.value.url))
+watch(douyinAuthor, author => { if (author) douyinChoice.value = 'profile' })
 const override = ref(form.value.youtube !== null)
 const options = ref(structuredClone(toRaw(form.value.youtube || props.settings.youtube)))
 /** 目录状态晚到时补入真实归档默认值，用户已选过的值继续保留。 */
@@ -30,12 +37,24 @@ const archiveTouched = ref(false)
 watch(() => props.archiveAvailable, available => {
  if (!form.value.id && !archiveTouched.value) form.value.archive = available && props.settings.auto_archive
 })
-const mode = computed(() => taskMode(form.value.platform, form.value.url))
-/** 地址切换立即调整执行方式；主页保持按间隔，详情固定单次。 */
+const mode = computed(() => form.value.platform === 'douyin' ? douyinChoice.value : taskMode(form.value.platform, form.value.url))
+/** 地址切换立即调整执行方式；主页保持按间隔，详情固定单次。抖音订阅默认每小时检查。 */
 watch(mode, value => {
  form.value.mode = value
- form.value.schedule = value === 'content' ? '' : '@every 6h'
+ form.value.schedule = value === 'content' ? '' : form.value.platform === 'douyin' ? '@every 1h' : '@every 6h'
  form.value.enabled = value !== 'content'
+})
+/** 粘贴整段抖音分享文案时自动切换平台并只保留其中的链接，无需手动挑出地址。 */
+watch(() => form.value.url, value => {
+ if (form.value.id) return
+ const shared = extractShareUrl(value)
+ if (!shared) return
+ let host = ''
+ try { host = new URL(shared).hostname } catch { return }
+ if (/(^|\.)(i?esdouyin|douyin)\.com$/.test(host)) {
+  form.value.platform = 'douyin'
+  if (shared !== value.trim()) form.value.url = shared
+ }
 })
 const customName = ref(false)
 const nameLoading = ref(false)
@@ -90,6 +109,9 @@ async function save() {
  await suggestName()
  if (!form.value.display_name.trim()) return
  form.value.youtube = override.value ? options.value : null
+ form.value.douyin = form.value.platform === 'douyin' && mode.value === 'profile' ? douyinOptions.value : null
+ // 抖音的单集或订阅由点选决定，服务端据此规范化分享链接。
+ form.value.mode = mode.value
  const ok = await store.mutate(async () => {
   /**
  * 时间和身份字段由后端维护，新建表单不发送空时间字符串。
@@ -122,26 +144,40 @@ function dryRun() {
       <div class="platform-choices">
        <label :class="{ chosen: form.platform === 'youtube' }"><input v-model="form.platform" type="radio" value="youtube" :disabled="Boolean(form.id)"><span class="platform-symbol youtube-symbol" aria-hidden="true">▶</span>YouTube<span class="platform-check" aria-hidden="true">✓</span></label>
        <label :class="{ chosen: form.platform === 'instagram' }"><input v-model="form.platform" type="radio" value="instagram" :disabled="Boolean(form.id)"><span class="platform-symbol instagram-symbol" aria-hidden="true">◎</span>Instagram<span class="platform-check" aria-hidden="true">✓</span></label>
+       <label :class="{ chosen: form.platform === 'douyin' }"><input v-model="form.platform" type="radio" value="douyin" :disabled="Boolean(form.id)"><span class="platform-symbol douyin-symbol" aria-hidden="true">♪</span>{{ t('抖音') }}<span class="platform-check" aria-hidden="true">✓</span></label>
       </div>
      </div>
-     <label>{{ t("任务地址") }}<input v-model="form.url" type="url" required :placeholder="form.platform === 'youtube' ? t('YouTube 频道、播放列表或视频链接') : t('Instagram 主页、帖子或 Reel 链接')"></label>
+     <label>{{ t("任务地址") }}<input v-model="form.url" :type="form.platform === 'douyin' ? 'text' : 'url'" required :placeholder="form.platform === 'youtube' ? t('YouTube 频道、播放列表或视频链接') : form.platform === 'douyin' ? t('抖音作品、主页链接或整段分享文案') : t('Instagram 主页、帖子或 Reel 链接')"></label>
+     <!-- 抖音由用户点选下载方式：单集立即下载一次；订阅只检查作者最新发布。 -->
+     <div v-if="form.platform === 'douyin'" class="form-row platform-picker" role="group" aria-labelledby="douyin-mode-label"><span id="douyin-mode-label">{{ t("下载方式") }}</span>
+      <div class="platform-choices">
+       <label :class="{ chosen: douyinChoice === 'content' }"><input v-model="douyinChoice" type="radio" value="content" :disabled="Boolean(form.id) || douyinAuthor">{{ t("下载单集") }}<span class="platform-check" aria-hidden="true">✓</span></label>
+       <label :class="{ chosen: douyinChoice === 'profile' }"><input v-model="douyinChoice" type="radio" value="profile" :disabled="Boolean(form.id)">{{ t("订阅作者更新") }}<span class="platform-check" aria-hidden="true">✓</span></label>
+      </div>
+     </div>
      <label>{{ t("目录名称") }}<input v-model="form.display_name" :disabled="Boolean(form.id)" :placeholder="nameLoading ? t('正在解析作者名称…') : t('作者名称')" required @input="customName = Boolean(form.display_name)"></label>
      <SchedulePicker v-model="form.schedule" :immediate="mode === 'content'" />
+     <label v-if="form.platform === 'douyin' && mode === 'profile'">{{ t("随机延迟") }}<select v-model.number="douyinOptions.jitter_minutes"><option v-for="n in [0, 5, 10, 15, 30, 60, 120]" :key="n" :value="n">{{ n ? t('每次额外随机 0–{count} 分钟', { count: n }) : t('不延迟 · 准时检查') }}</option></select></label>
      <label>{{ t("自动归档") }}<select v-model="form.archive" :disabled="!archiveAvailable && !form.archive" @change="archiveTouched = true"><option :value="false">{{ archiveAvailable ? t("不归档 · 保留在下载目录") : t("归档不可用 · 未挂载或不可写") }}</option><option :value="true" :disabled="!archiveAvailable">{{ t("归档 · 移入归档目录") }}</option></select></label>
      <label>{{ t("目录模板") }}<input v-model="form.template" :placeholder="settings.template"></label>
     </div>
     <!-- 次要选项可展开查看，主要字段保持用户指定的顺序。 -->
-    <details v-if="form.platform === 'youtube' || (mode === 'profile' && form.schedule)" class="other-settings" :open="override">
+    <details v-if="form.platform === 'youtube' || mode === 'profile'" class="other-settings" :open="override">
      <summary>{{ t("其他设置") }}</summary>
-    <div v-if="mode === 'profile' && form.schedule" class="options-grid">
-     <label class="check"><input v-model="form.enabled" type="checkbox">{{ t("启用定时扫描") }}</label>
+    <!-- 抖音订阅只关注最新发布：首次检查记录现有作品，可选下载最近几条。 -->
+    <div v-if="form.platform === 'douyin' && mode === 'profile'" class="form-grid subscription-fields">
+     <label>{{ t("首次检查") }}<select v-model.number="douyinOptions.initial_count"><option v-for="n in [0, 1, 3, 5, 10, 20]" :key="n" :value="n">{{ n ? t('下载最近 {count} 条，之后只下载新发布', { count: n }) : t('仅记录现有作品，之后只下载新发布') }}</option></select></label>
+    </div>
+    <div v-if="mode === 'profile' && (form.schedule || form.platform === 'douyin')" class="options-grid">
+     <label v-if="form.schedule" class="check"><input v-model="form.enabled" type="checkbox">{{ t("启用定时扫描") }}</label>
+     <label v-if="form.platform === 'douyin'" class="check"><input v-model="douyinOptions.album_music" type="checkbox">{{ t("图集另存背景音乐") }}</label>
     </div>
     <template v-if="form.platform === 'youtube'">
      <label class="check"><input v-model="override" type="checkbox">{{ t("自定义 YouTube 下载选项") }}</label>
      <YouTubeOptions v-if="override" v-model="options" :defaults="settings.youtube" />
     </template>
     </details>
-    <footer class="form-actions"><button type="button" @click="emit('close')">{{ t("取消") }}</button><button v-if="!form.id" type="button" :disabled="store.busy || nameLoading || dryrun.running.value || !form.url.trim()" @click="dryRun">{{ dryrun.running.value ? t('验证中…') : 'Dryrun' }}</button><button class="primary" :disabled="store.busy || nameLoading || dryrun.running.value">{{ nameLoading ? t("正在解析作者…") : store.busy ? t("正在保存…") : t("保存任务") }}</button></footer>
+    <footer class="form-actions"><button type="button" @click="emit('close')">{{ t("取消") }}</button><button v-if="!form.id && form.platform !== 'douyin'" type="button" :disabled="store.busy || nameLoading || dryrun.running.value || !form.url.trim()" @click="dryRun">{{ dryrun.running.value ? t('验证中…') : 'Dryrun' }}</button><button class="primary" :disabled="store.busy || nameLoading || dryrun.running.value">{{ nameLoading ? t("正在解析作者…") : store.busy ? t("正在保存…") : t("保存任务") }}</button></footer>
    </form>
   </section>
  </div>

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/robfig/cron/v3"
 	"log/slog"
+	"math/rand"
 	"media-harbor/internal/config"
 	"media-harbor/internal/credentials"
 	"media-harbor/internal/domain"
@@ -78,6 +79,17 @@ func NextRun(schedule string, now time.Time) (time.Time, error) {
 	return s.Next(now), nil
 }
 
+// NextRunFor 在周期时间上叠加订阅配置的随机延迟，避免每次在整点准时请求同一作者。
+// 只有抖音订阅提供随机延迟；其他平台保持原周期计算。
+func NextRunFor(s domain.Subscription, now time.Time) (time.Time, error) {
+	next, err := NextRun(s.Schedule, now)
+	if err != nil || next.IsZero() || s.Douyin == nil || s.Douyin.JitterMinutes <= 0 {
+		return next, err
+	}
+	jitter := time.Duration(rand.Int63n(int64(s.Douyin.JitterMinutes)*int64(time.Minute) + 1))
+	return next.Add(jitter), nil
+}
+
 // SaveSubscription 只允许可编辑字段变化，固定目录名称在创建后保留。
 // UI 的可编辑配置不覆盖扫描维护的身份和历史时间。
 // 原有归档配置在卷失效后仍保留，允许用户修改其他选项。
@@ -100,10 +112,23 @@ func (a *App) SaveSubscription(s *domain.Subscription) error {
 		s.Schedule = ""
 		s.Enabled = false
 	}
-	if s.Platform != "youtube" && s.Platform != "instagram" {
-		return fmt.Errorf("平台应为 youtube 或 instagram")
+	if s.Platform != "youtube" && s.Platform != "instagram" && s.Platform != "douyin" {
+		return fmt.Errorf("平台应为 youtube、instagram 或 douyin")
 	}
-	next, e := NextRun(s.Schedule, time.Now())
+	// 抖音地址在创建时已规范化；编辑只接受规范的作品或作者地址，短链接需通过新建解析。
+	if s.Platform == "douyin" {
+		if s.Douyin != nil {
+			if err := s.Douyin.Validate(); err != nil {
+				return err
+			}
+		}
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if s.Mode != "content" && !(len(parts) == 2 && parts[0] == "user" && parts[1] != "") {
+			return fmt.Errorf("抖音地址需为作品或作者主页；分享短链接请在新增任务中粘贴解析")
+		}
+	}
+	// 历史逻辑：仅允许 youtube 与 instagram 两个平台。
+	next, e := NextRunFor(*s, time.Now())
 	if e != nil {
 		return fmt.Errorf("定时表达式无效: %w", e)
 	}
@@ -325,13 +350,13 @@ func (a *App) SaveSettings(s domain.Settings) error {
 		return err
 	}
 	s.YouTube = config.CommentDefaults(s.YouTube)
-	if s.YouTubeConcurrent < 1 || s.InstagramConcurrent < 1 {
+	if s.YouTubeConcurrent < 1 || s.InstagramConcurrent < 1 || s.DouyinConcurrent < 1 {
 		return fmt.Errorf("并发数量至少为 1")
 	}
 	if s.Pipeline.QueueCapacity < 1 || s.Pipeline.InstagramSourceCacheTTLMinutes < 1 || s.Pipeline.InstagramSourceCacheCapacity < 1 {
 		return fmt.Errorf("队列容量与缓存配置必须为正整数")
 	}
-	for _, producer := range []domain.ProducerSettings{s.Pipeline.Instagram, s.Pipeline.YouTube} {
+	for _, producer := range []domain.ProducerSettings{s.Pipeline.Instagram, s.Pipeline.YouTube, s.Pipeline.Douyin} {
 		if producer.WindowSeconds < 1 || producer.MaxRequests < 1 || producer.MinIntervalSeconds < 0 || producer.CooldownSeconds < 0 {
 			return fmt.Errorf("请求窗口与请求数必须为正整数，间隔与冷却不能为负数")
 		}
@@ -488,7 +513,7 @@ func (a *App) tick(ctx context.Context) error {
 	}
 	// 无Instagram凭据或当前SDK仍携带已停用/被替换的Cookie时停止该进程。
 	credentialStates := map[string]credentials.Status{}
-	for _, platform := range []string{"instagram", "youtube"} {
+	for _, platform := range domain.Platforms {
 		state, err := a.Credentials.Status(platform)
 		if err != nil {
 			return err
@@ -517,7 +542,7 @@ func (a *App) tick(ctx context.Context) error {
 				return e
 			}
 			tasks = append(tasks, queued)
-			s.NextRun, e = NextRun(s.Schedule, time.Now())
+			s.NextRun, e = NextRunFor(s, time.Now())
 			if e != nil {
 				return e
 			}
@@ -531,7 +556,7 @@ func (a *App) tick(ctx context.Context) error {
 	if a.sleepUntil == nil {
 		a.sleepUntil = map[string]time.Time{}
 	}
-	for _, platform := range []string{"instagram", "youtube"} {
+	for _, platform := range domain.Platforms {
 		until := settings.Sleep.Until(platform, time.Now())
 		if !until.Equal(a.sleepUntil[platform]) {
 			if !until.IsZero() {
@@ -586,10 +611,7 @@ func (a *App) tick(ctx context.Context) error {
 				continue
 			}
 		}
-		limit := settings.YouTubeConcurrent
-		if s.Platform == "instagram" {
-			limit = settings.InstagramConcurrent
-		}
+		limit := settings.ConcurrentFor(s.Platform)
 		// 平台生产者恒为一个，下载并发不会提高采集和解析并行度。
 		if t.ContentID == 0 {
 			limit = 1
@@ -687,10 +709,7 @@ func (a *App) execute(ctx context.Context, t domain.Task, s domain.Subscription,
 	if t.ContentID == 0 {
 		log(fmt.Sprintf("开始解析订阅内容；扫描类型 %s；平台 %s；调试限制 %d", t.Kind, s.Platform, settings.Debug.TestItemLimit))
 	} else {
-		limit := settings.YouTubeConcurrent
-		if s.Platform == "instagram" {
-			limit = settings.InstagramConcurrent
-		}
+		limit := settings.ConcurrentFor(s.Platform)
 		log(fmt.Sprintf("开始处理媒体任务；平台 %s；配置 #%d；平台并发上限 %d", s.Platform, s.ID, limit))
 	}
 	if t.ContentID == 0 {
@@ -705,6 +724,8 @@ func (a *App) execute(ctx context.Context, t domain.Task, s domain.Subscription,
 	if t.ContentID == 0 {
 		if t.Kind == "catchup" {
 			log("补全下载：复用已有媒体文件，补齐缺项并刷新元数据与所选评论")
+		} else if t.Kind == "scan" && s.Platform == "douyin" {
+			log("检查更新：只读取作者最新一页，下载新发布的作品；不翻页、不回溯历史")
 		} else if t.Kind == "scan" {
 			log("增量扫描：从最新内容开始，遇到本地已有媒体即结束；历史缺失项请使用补全下载")
 		}
@@ -812,7 +833,7 @@ func (a *App) execute(ctx context.Context, t domain.Task, s domain.Subscription,
 			// 失败扫描也记录执行时间，最近成功时间只在无错误时推进。
 			latest.LastScan = time.Now()
 			if latest.Enabled && latest.Schedule != "" && domain.TaskMode(latest.Platform, latest.URL) != "content" {
-				latest.NextRun, _ = NextRun(latest.Schedule, time.Now())
+				latest.NextRun, _ = NextRunFor(latest, time.Now())
 			}
 			if result.StableID != "" {
 				latest.StableID = result.StableID

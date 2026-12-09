@@ -10,6 +10,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import PlatformScheduling from './PlatformScheduling.vue'
 import { formatDate } from '../utils/formatDate'
 import { useHashNavigation } from '../composables/useHashNavigation'
+import { platformLabel, platforms } from '../utils/platform'
 /**
  * 系统设置以本地表单副本编辑，后台轮询不会覆盖尚未保存的输入。
  */
@@ -70,6 +71,9 @@ async function loadCookieStatus(platform:string) { await store.loadCookieStatus(
 
 const cookiePlatform = ref<string | null>(null)
 const cookieText = ref('')
+/** 抖音签名会哈希 UA，Cookie 必须与导出它的浏览器 UA 一起保存。 */
+const cookieUserAgent = ref('')
+/* 历史资产：function useBrowserUserAgent() { cookieUserAgent.value = navigator.userAgent } */
 const cookieLoading = ref(false)
 const cookieLoaded = ref(false)
 const cookiesReady = computed(() => store.cookieReady)
@@ -103,7 +107,7 @@ async function updateEngine(name: string) {
 /** 分类附属数据分别读取，一个慢接口不会延后其他分类的内容。 */
 onMounted(() => {
  void api<{ config: string }>('/gallery-config').then(result => { galleryConfig.value = result.config; galleryReady.value = true }).catch(store.reportError)
- for (const platform of ['youtube', 'instagram']) void loadCookieStatus(platform).catch(store.reportError)
+ for (const platform of platforms) void loadCookieStatus(platform).catch(store.reportError)
 
  void loadVersions().catch(store.reportError)
 })
@@ -116,18 +120,18 @@ async function editCookie(platform: string) {
  cookieLoading.value = true
  cookieLoaded.value = false
  try {
-  const result = await api<{ content: string }>(`/cookies/${platform}/content`)
-  if (requestId === cookieRequestId) { cookieText.value = result.content; cookieLoaded.value = true }
+  const result = await api<{ content: string; user_agent?: string }>(`/cookies/${platform}/content`)
+  if (requestId === cookieRequestId) { cookieText.value = result.content; cookieUserAgent.value = result.user_agent || ''; cookieLoaded.value = true }
  } catch (e) { if (requestId === cookieRequestId) store.reportError(e) }
  finally { if (requestId === cookieRequestId) cookieLoading.value = false }
 }
-function closeCookie() { ++cookieRequestId; cookiePlatform.value = null; cookieText.value = ''; cookieLoading.value = false; cookieLoaded.value = false }
+function closeCookie() { ++cookieRequestId; cookiePlatform.value = null; cookieText.value = ''; cookieUserAgent.value = ''; cookieLoading.value = false; cookieLoaded.value = false }
 onUnmounted(closeCookie)
 /** 粘贴的 Netscape 文本以 JSON 提交，状态标签仅用于显示。 */
 async function saveCookie() {
  const platform = cookiePlatform.value
  if (!platform || !cookieLoaded.value) return
- if (await store.mutate(() => api(`/cookies/${platform}`, 'PUT', { content: cookieText.value }), 'Cookie 已保存')) {
+ if (await store.mutate(() => api(`/cookies/${platform}`, 'PUT', platform === 'douyin' ? { content: cookieText.value, user_agent: cookieUserAgent.value } : { content: cookieText.value }), 'Cookie 已保存')) {
   await loadCookieStatus(platform); closeCookie()
  }
 }
@@ -196,7 +200,7 @@ async function removeCookie(platform: string) {
     <small class="help">{{ t('每个平台单独计算，达到上限后暂停生产。') }}</small>
    </div>
    <div class="scheduling-platforms">
-    <PlatformScheduling v-for="platform in (['instagram', 'youtube'] as const)" :key="platform" v-model="form" :platform="platform" :disabled="store.busy" />
+    <PlatformScheduling v-for="platform in (['instagram', 'youtube', 'douyin'] as const)" :key="platform" v-model="form" :platform="platform" :disabled="store.busy" />
    </div>
   </section>
   <section v-show="category === 'debug'" class="panel settings-panel" :aria-label="t('调试设置')">
@@ -215,8 +219,8 @@ async function removeCookie(platform: string) {
  <section v-show="category === 'cookies'" class="panel settings-panel" :aria-label="t('Cookie 配置')">
   <!-- 与通用设置复用两列表单和标签列，状态与操作作为一个控件组紧邻排列。 -->
   <div class="form-grid">
-  <div v-for="p in ['youtube', 'instagram']" :key="p" class="form-row settings-cookie-row">
-   <span class="settings-cookie-name">{{ p === 'youtube' ? 'YouTube' : 'Instagram' }}</span>
+  <div v-for="p in platforms" :key="p" class="form-row settings-cookie-row">
+   <span class="settings-cookie-name">{{ t(platformLabel(p)) }}</span>
    <div class="settings-cookie-content"><div class="settings-cookie-controls">
    <!-- 状态图标使用相同 SVG 坐标，文字使用独立行框，避免字符图标影响上下对齐。 -->
    <span class="cookie-status" :class="{ configured: cookies[p].usable }">
@@ -228,7 +232,7 @@ async function removeCookie(platform: string) {
    <div class="settings-row-actions"><button :disabled="store.busy" @click="editCookie(p)">{{ t("编辑") }}</button>
    <button :disabled="store.busy || !cookiesReady[p] || !cookies[p].configured" @click="removeCookie(p)">{{ t("删除") }}</button></div>
    </div>
-   <small class="help">{{ cookies[p].platform_enabled ? p === 'youtube' && !cookies[p].usable ? t('匿名使用') : t('平台可运行') : t('平台已停用') }}<template v-if="cookies[p].reason"> · {{ t(cookies[p].reason) }}</template></small>
+   <small class="help">{{ cookies[p].platform_enabled ? p === 'douyin' && !cookies[p].usable ? t('单集可用 · 订阅更新需导入访客 Cookie') : p === 'youtube' && !cookies[p].usable ? t('匿名使用') : t('平台可运行') : t('平台已停用') }}<template v-if="cookies[p].reason"> · {{ t(cookies[p].reason) }}</template></small>
    <small v-if="cookies[p].state === 'disabled' && cookies[p].disabled_at && !cookies[p].disabled_at?.startsWith('0001')" class="help">{{ t('停用 {time}', {time:formatDate(cookies[p].disabled_at)}) }}</small>
    </div>
   </div>
@@ -245,8 +249,14 @@ async function removeCookie(platform: string) {
  </section>
  <StorageManagement v-if="category === 'storage'" />
  <div v-if="cookiePlatform" class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="cookie-title">
-  <div class="section-top"><h2 id="cookie-title">{{ cookiePlatform === 'instagram' ? 'Instagram' : 'YouTube' }} Cookie</h2><button class="icon-button" :aria-label="t('关闭 Cookie 编辑')" @click="closeCookie">×</button></div>
-  <form class="settings-cookie-form" @submit.prevent="saveCookie"><textarea :disabled="!cookieLoaded" :placeholder="cookieLoading ? t('加载中') : 'sessionid=...; csrftoken=...'" v-model="cookieText" class="code" rows="10" spellcheck="false" :aria-label="t('Cookie 内容')" required></textarea>
+  <div class="section-top"><h2 id="cookie-title">{{ t(platformLabel(cookiePlatform || "")) }} Cookie</h2><button class="icon-button" :aria-label="t('关闭 Cookie 编辑')" @click="closeCookie">×</button></div>
+  <form class="settings-cookie-form" @submit.prevent="saveCookie"><textarea :disabled="!cookieLoaded" :placeholder="cookieLoading ? t('加载中') : cookiePlatform === 'douyin' ? 'UIFID=...; s_v_web_id=...; ttwid=...' : 'sessionid=...; csrftoken=...'" v-model="cookieText" class="code" rows="10" spellcheck="false" :aria-label="t('Cookie 内容')" required></textarea>
+   <!-- 抖音：UA 与 Cookie 来自同一浏览器；未登录的访客 Cookie 也可用，关键字段为 UIFID。 -->
+   <template v-if="cookiePlatform === 'douyin'">
+    <div class="form-row cookie-ua-row"><label for="cookie-ua">User-Agent</label><div class="cookie-ua-control"><input id="cookie-ua" v-model="cookieUserAgent" :disabled="!cookieLoaded" :placeholder="t('建议留空，使用内置 UA')" spellcheck="false"></div></div>
+    <!-- 历史资产：提供“使用当前浏览器”按钮并要求 UA 与 Cookie 同源；2026-12 实测内置 UA 更稳定，浏览器 UA 反被拒绝。 -->
+    <small class="help">{{ t('在浏览器打开 douyin.com，开发者工具 → 网络 → 任一 douyin.com 请求，复制请求头中的 Cookie。UA 建议留空；检查更新返回空响应时再尝试填写。') }}</small>
+   </template>
    <div class="form-actions"><button type="button" @click="closeCookie">{{ t("取消") }}</button><button class="primary" :disabled="store.busy || !cookieLoaded">{{ cookieLoading ? t("加载中") : store.busy ? t("正在保存…") : t("保存") }}</button></div>
   </form>
  </section></div>
@@ -256,6 +266,9 @@ async function removeCookie(platform: string) {
 /* 顶部队列参数与平台卡片分开；桌面并列，窄屏顺序展示独立平台。 */
 .scheduling-queue{display:grid;gap:4px;margin-bottom:12px}
 .scheduling-queue .form-row{max-width:360px}
-.scheduling-platforms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.scheduling-platforms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:1500px){.scheduling-platforms{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cookie-ua-control{display:flex;flex-wrap:wrap;gap:8px;min-width:0}.cookie-ua-control input{flex:1 1 180px;min-width:0}
+.settings-cookie-form .help{display:block;margin-top:4px}
 @media(max-width:1100px){.scheduling-platforms{grid-template-columns:minmax(0,1fr)}}
 </style>

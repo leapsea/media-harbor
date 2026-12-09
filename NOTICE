@@ -1,0 +1,23 @@
+Media Harbor
+
+本项目 internal/douyin/sign 中的抖音签名算法（a_bogus、SM3、x-secsdk-web-signature、msToken），
+以及 internal/douyin 中的接口参数与响应字段选择规则，移植自以下项目并改写为 Go：
+
+Douyin_TikTok_Download_API
+Copyright 2021-2026 Evil0ctal and contributors
+https://github.com/Evil0ctal/Douyin_TikTok_Download_API
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use these files except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+主要改动：Python 改写为 Go；移除身份池、浏览器签名回退与影子比对；
+签名结果由 internal/douyin/sign/testdata/upstream_vectors.json 中的上游输出逐字节校验。

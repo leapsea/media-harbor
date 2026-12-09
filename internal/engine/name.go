@@ -14,6 +14,9 @@ import (
 // ResolveName 仅读取作者信息；Instagram 内容直接解析网页，不枚举媒体。
 // 主页账号可直接从地址取得，内容短码不能用于目录名称。
 func (c CLI) ResolveName(ctx context.Context, s domain.Subscription) (string, error) {
+	if s.Platform == "douyin" && c.douyin != nil {
+		return c.douyinName(ctx, s.URL)
+	}
 	u, err := url.Parse(s.URL)
 	if err != nil {
 		return "", err

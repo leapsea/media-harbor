@@ -69,7 +69,8 @@ func PostIdentity(platform string, item Content) string {
 
 // ExpectedKinds 描述用户选择的产物；字幕不存在等结果由执行器显式记录 unavailable。
 func ExpectedKinds(platform string, o YouTubeOptions) []string {
-	if platform == "instagram" {
+	// 抖音一条作品作为一个媒体集合下载，视频、图集与背景音乐共用 media 资源。
+	if platform == "instagram" || platform == "douyin" {
 		return []string{"media"}
 	}
 	kinds := []string{}

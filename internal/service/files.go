@@ -252,7 +252,8 @@ func fileTags(path, platform string) []string {
 	case ".srt", ".vtt", ".ass", ".ssa", ".ttml", ".srv1", ".srv2", ".srv3", ".json3", ".lrc":
 		return []string{"subtitles"}
 	case ".jpg", ".jpeg", ".png", ".webp", ".gif":
-		if platform == "instagram" {
+		// 抖音图集的图片是作品本身，不是视频缩略图。
+		if platform == "instagram" || platform == "douyin" {
 			return []string{"image"}
 		}
 		return []string{"thumbnail"}
